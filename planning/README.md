@@ -9,6 +9,7 @@ The shared contract for agents working on FinAlly (SPEC §4).
 | [SSE.md](SSE.md) | The `/api/stream/prices` event format. |
 | [DATABASE.md](DATABASE.md) | SQLite schema, seed data, where the file lives. |
 | [ENV.md](ENV.md) | Environment variables the code reads. |
+| [VERIFICATION.md](VERIFICATION.md) | SPEC walkthrough checklist from the final Docker verification (fin-uqd.7). |
 
 ## Rules for these docs
 

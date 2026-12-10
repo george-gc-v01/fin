@@ -47,15 +47,17 @@ export function useMarketData() {
         return next;
       });
 
-      // Accumulate history
-      const h = historyRef.current;
+      // Accumulate history immutably: charts receive these arrays as props,
+      // and Recharts freezes the data it is given, so never mutate them in
+      // place. A new outer object also lets consumers see the change.
+      const next = { ...historyRef.current };
       for (const u of updates) {
-        if (!h[u.ticker]) h[u.ticker] = [];
-        h[u.ticker].push({ price: u.price, time: u.timestamp });
-        if (h[u.ticker].length > MAX_HISTORY) {
-          h[u.ticker] = h[u.ticker].slice(-MAX_HISTORY);
-        }
+        next[u.ticker] = [
+          ...(next[u.ticker] ?? []),
+          { price: u.price, time: u.timestamp },
+        ].slice(-MAX_HISTORY);
       }
+      historyRef.current = next;
       setHistoryVersion((v) => v + 1);
     };
 

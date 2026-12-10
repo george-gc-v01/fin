@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONTAINER_NAME="finally"
-IMAGE_NAME="finally"
-PORT=8000
+# Overridable via environment, e.g. FINALLY_PORT=8010 ./scripts/start_mac.sh
+CONTAINER_NAME="${FINALLY_CONTAINER:-finally}"
+IMAGE_NAME="${FINALLY_IMAGE:-finally}"
+VOLUME_NAME="${FINALLY_VOLUME:-finally-data}"
+PORT="${FINALLY_PORT:-8000}"
 
 cd "$(dirname "$0")/.."
 
@@ -20,13 +22,16 @@ docker rm -f "$CONTAINER_NAME" &>/dev/null || true
 docker run -d \
     --name "$CONTAINER_NAME" \
     -p "$PORT:8000" \
-    -v finally-data:/app/db \
+    -v "$VOLUME_NAME:/app/db" \
     --env-file .env \
     "$IMAGE_NAME"
 
 echo "FinAlly running at http://localhost:$PORT"
 
-# Open browser if on macOS
-if command -v open &>/dev/null; then
-    open "http://localhost:$PORT"
+# Open a browser if we can; never fail the script over it. On Linux `open`
+# is often openvt, so only use it on macOS.
+if [[ "$(uname)" == "Darwin" ]]; then
+    open "http://localhost:$PORT" || true
+elif command -v xdg-open &>/dev/null; then
+    xdg-open "http://localhost:$PORT" &>/dev/null || true
 fi
