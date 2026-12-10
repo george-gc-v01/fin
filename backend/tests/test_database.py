@@ -118,3 +118,42 @@ async def test_trades_table_accepts_buy_and_sell(db):
         assert row[0] == 2
     finally:
         await conn.close()
+
+
+def test_default_db_path_is_project_root_db_dir(monkeypatch, tmp_path):
+    """Without DB_PATH, the DB resolves to <project root>/db/finally.db, independent of cwd."""
+    import importlib
+    from pathlib import Path
+
+    import app.database as database
+
+    monkeypatch.delenv("DB_PATH", raising=False)
+    monkeypatch.chdir(tmp_path)
+    try:
+        reloaded = importlib.reload(database)
+        project_root = Path(reloaded.__file__).resolve().parents[2]
+        expected = project_root / "db" / "finally.db"
+
+        assert Path(reloaded.DB_PATH).is_absolute()
+        assert Path(reloaded.DB_PATH) == expected
+        assert reloaded.DEFAULT_DB_PATH == str(expected)
+        assert (project_root / "backend" / "app" / "database.py").exists()
+    finally:
+        monkeypatch.undo()
+        importlib.reload(database)
+
+
+def test_db_path_env_override(monkeypatch, tmp_path):
+    """DB_PATH env var still overrides the default."""
+    import importlib
+
+    import app.database as database
+
+    custom = str(tmp_path / "custom.db")
+    monkeypatch.setenv("DB_PATH", custom)
+    try:
+        reloaded = importlib.reload(database)
+        assert reloaded.DB_PATH == custom
+    finally:
+        monkeypatch.undo()
+        importlib.reload(database)
