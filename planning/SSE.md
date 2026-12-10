@@ -1,0 +1,45 @@
+# SSE price stream (as implemented)
+
+Source: `backend/app/market/stream.py`, `backend/app/market/cache.py`, `backend/app/market/models.py`.
+Client: `frontend/src/hooks/useMarketData.ts`.
+
+## Endpoint
+
+`GET /api/stream/prices` → `200`, `Content-Type: text/event-stream; charset=utf-8`.
+Long-lived; served with `sse-starlette`'s `EventSourceResponse`. No query parameters.
+
+## Events
+
+Every ~500 ms the server sends one event **per ticker** in the price cache (not a batch):
+
+```
+event: price
+data: {"ticker":"AAPL","price":190.02,"previous_price":190.01,"timestamp":"2026-12-10T22:53:32.964076+00:00","direction":"up"}
+
+```
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `ticker` | string | Upper-case symbol |
+| `price` | number | Latest price, rounded to 2 decimals |
+| `previous_price` | number | The price before the latest update, rounded to 2 decimals. Equal to `price` on a ticker's first update |
+| `timestamp` | string | ISO-8601 UTC time of the latest update, set when the cache was written (not when the event was sent) |
+| `direction` | string | `"up"`, `"down"` or `"flat"`: the new unrounded price compared with the stored (already rounded) previous price. It can therefore be `up`/`down` while `price == previous_price` |
+
+- Events have no `id:` field, so a reconnecting `EventSource` gets no replay. It simply receives the current prices on the next cycle.
+- The stream re-sends every cached ticker each cycle, whether or not it changed. Under the Massive provider (15 s polls) most events repeat the same values.
+- Every 15 s `sse-starlette` also sends a keep-alive comment (`: ping - <utc datetime>`), its default. `EventSource` ignores it.
+
+## Which tickers appear
+
+All tickers in the in-memory cache, written by the active provider:
+- **Simulator** (default): the 10 seeded tickers in `TICKER_CONFIG`, updated every 0.5 s.
+- **Massive** (`MASSIVE_API_KEY` set): `DEFAULT_TICKERS`, polled every `MASSIVE_POLL_INTERVAL` seconds.
+
+The stream does not read the watchlist table. Tickers added later get no events; removed tickers keep streaming (fin-uqd.9).
+
+## Client behaviour
+
+`useMarketData` opens `new EventSource("/api/stream/prices")` and listens for the `price` event type. It also accepts an array payload, which the server never sends today.
+- `onopen` → status `connected`; `onerror` → `reconnecting`. The browser's built-in retry handles reconnects. Before the first open the status is `disconnected`.
+- It keeps up to 500 points of `{price, time}` per ticker for sparklines and the main chart. This history is in memory only and starts empty on each page load.
