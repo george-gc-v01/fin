@@ -1,5 +1,6 @@
 """Watchlist API routes."""
 
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -11,6 +12,9 @@ from app.market.cache import price_cache
 
 router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
 
+# Letters first, then up to 9 more letters/digits/'.'/'-' (e.g. BRK.B, BF-B)
+TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
+
 
 class AddTickerRequest(BaseModel):
     ticker: str
@@ -21,6 +25,21 @@ class WatchlistItem(BaseModel):
     price: float | None = None
     previous_price: float | None = None
     change_percent: float | None = None
+
+
+def _item_with_price(ticker: str) -> WatchlistItem:
+    """Build a watchlist item using the latest cached price, if any."""
+    update = price_cache.get(ticker)
+    if not update:
+        return WatchlistItem(ticker=ticker)
+    prev = update.previous_price
+    change_pct = ((update.price - prev) / prev * 100) if prev else None
+    return WatchlistItem(
+        ticker=ticker,
+        price=update.price,
+        previous_price=prev,
+        change_percent=round(change_pct, 2) if change_pct is not None else None,
+    )
 
 
 @router.get("", response_model=list[WatchlistItem])
@@ -35,18 +54,7 @@ async def get_watchlist():
         items = []
         for row in rows:
             ticker = row["ticker"]
-            update = price_cache.get(ticker)
-            if update:
-                prev = update.previous_price
-                change_pct = ((update.price - prev) / prev * 100) if prev else None
-                items.append(WatchlistItem(
-                    ticker=ticker,
-                    price=update.price,
-                    previous_price=prev,
-                    change_percent=round(change_pct, 2) if change_pct is not None else None,
-                ))
-            else:
-                items.append(WatchlistItem(ticker=ticker))
+            items.append(_item_with_price(ticker))
         return items
     finally:
         await db.close()
@@ -58,6 +66,8 @@ async def add_ticker(body: AddTickerRequest):
     ticker = body.ticker.upper().strip()
     if not ticker:
         raise HTTPException(status_code=400, detail="Ticker is required")
+    if not TICKER_RE.match(ticker):
+        raise HTTPException(status_code=400, detail=f"Invalid ticker symbol: {body.ticker!r}")
 
     db = await get_db()
     try:
@@ -74,8 +84,7 @@ async def add_ticker(body: AddTickerRequest):
             (str(uuid.uuid4()), ticker, now),
         )
         await db.commit()
-        update = price_cache.get(ticker)
-        return WatchlistItem(ticker=ticker, price=update.price if update else None)
+        return _item_with_price(ticker)
     finally:
         await db.close()
 

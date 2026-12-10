@@ -6,7 +6,7 @@ import random
 
 import numpy as np
 
-from app.market.cache import price_cache
+from app.market.cache import PriceCache, price_cache
 from app.market.interface import MarketDataProvider
 
 # Seed prices and per-ticker parameters (annual drift, annual volatility)
@@ -52,7 +52,8 @@ def _build_correlation_matrix(tickers: list[str]) -> np.ndarray:
 class Simulator(MarketDataProvider):
     """GBM-based market data simulator."""
 
-    def __init__(self):
+    def __init__(self, cache: PriceCache | None = None):
+        self._cache = cache if cache is not None else price_cache
         self._task: asyncio.Task | None = None
         self._tickers = list(TICKER_CONFIG.keys())
         self._prices = {t: cfg["seed"] for t, cfg in TICKER_CONFIG.items()}
@@ -66,7 +67,7 @@ class Simulator(MarketDataProvider):
         """Start the simulation loop."""
         # Seed initial prices into cache
         for ticker, price in self._prices.items():
-            price_cache.update(ticker, price)
+            self._cache.update(ticker, price)
         self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
@@ -77,6 +78,7 @@ class Simulator(MarketDataProvider):
                 await self._task
             except asyncio.CancelledError:
                 pass
+            self._task = None
 
     async def _run(self) -> None:
         """Main simulation loop."""
@@ -109,4 +111,4 @@ class Simulator(MarketDataProvider):
 
             new_price = max(new_price, 0.01)  # floor at 1 cent
             self._prices[ticker] = new_price
-            price_cache.update(ticker, new_price)
+            self._cache.update(ticker, new_price)
