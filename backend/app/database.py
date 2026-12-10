@@ -3,10 +3,18 @@
 import os
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 import aiosqlite
 
-DB_PATH = os.environ.get("DB_PATH", "db/finally.db")
+# Project root is two levels above this file: <root>/backend/app/database.py.
+# In the container that is /app, so the default lands in /app/db/finally.db,
+# the mount point of the finally-data volume. Resolving it here keeps the path
+# independent of the process working directory.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DB_PATH = str(PROJECT_ROOT / "db" / "finally.db")
+
+DB_PATH = os.environ.get("DB_PATH") or DEFAULT_DB_PATH
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS users_profile (
