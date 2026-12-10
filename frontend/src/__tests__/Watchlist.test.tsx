@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import Watchlist from "@/components/Watchlist";
 
@@ -97,6 +97,124 @@ describe("Watchlist", () => {
 
     expect(await screen.findByText("TSLA")).toBeInTheDocument();
     expect(api.addTicker).toHaveBeenCalledWith("TSLA");
+  });
+
+  it("loads the watchlist from the API on mount", async () => {
+    vi.mocked(api.getWatchlist).mockResolvedValue([
+      { ticker: "AAPL" },
+      { ticker: "MSFT" },
+    ]);
+    render(
+      <Watchlist
+        prices={{}}
+        priceHistory={{}}
+        selectedTicker={null}
+        onSelectTicker={vi.fn()}
+      />
+    );
+    expect(await screen.findByText("AAPL")).toBeInTheDocument();
+    expect(screen.getByText("MSFT")).toBeInTheDocument();
+    expect(api.getWatchlist).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds a ticker on Enter and clears the input", async () => {
+    render(
+      <Watchlist
+        prices={{}}
+        priceHistory={{}}
+        selectedTicker={null}
+        onSelectTicker={vi.fn()}
+      />
+    );
+    // Let the initial watchlist load settle so it cannot overwrite the add
+    await act(async () => {});
+    const input = screen.getByPlaceholderText("Add ticker");
+    fireEvent.change(input, { target: { value: " nvda " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(await screen.findByText("NVDA")).toBeInTheDocument();
+    expect(api.addTicker).toHaveBeenCalledWith("NVDA");
+    expect(input).toHaveValue("");
+  });
+
+  it("does not re-add a ticker already in the list", async () => {
+    vi.mocked(api.getWatchlist).mockResolvedValue([{ ticker: "AAPL" }]);
+    render(
+      <Watchlist
+        prices={{}}
+        priceHistory={{}}
+        selectedTicker={null}
+        onSelectTicker={vi.fn()}
+      />
+    );
+    await screen.findByText("AAPL");
+    const input = screen.getByPlaceholderText("Add ticker");
+    fireEvent.change(input, { target: { value: "aapl" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(api.addTicker).not.toHaveBeenCalled();
+    expect(screen.getAllByText("AAPL")).toHaveLength(1);
+  });
+
+  it("rolls back an add the API rejects", async () => {
+    vi.mocked(api.addTicker).mockRejectedValueOnce(new Error("400"));
+    render(
+      <Watchlist
+        prices={{}}
+        priceHistory={{}}
+        selectedTicker={null}
+        onSelectTicker={vi.fn()}
+      />
+    );
+    // Let the initial watchlist load settle so it cannot overwrite the add
+    await act(async () => {});
+    const input = screen.getByPlaceholderText("Add ticker");
+    fireEvent.change(input, { target: { value: "BAD" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(api.addTicker).toHaveBeenCalledWith("BAD");
+    await waitFor(() => expect(screen.queryByText("BAD")).not.toBeInTheDocument());
+  });
+
+  it("removes a ticker via the API without selecting the row", async () => {
+    vi.mocked(api.getWatchlist).mockResolvedValue([
+      { ticker: "AAPL" },
+      { ticker: "MSFT" },
+    ]);
+    const onSelect = vi.fn();
+    render(
+      <Watchlist
+        prices={{}}
+        priceHistory={{}}
+        selectedTicker={null}
+        onSelectTicker={onSelect}
+      />
+    );
+    const row = (await screen.findByText("AAPL")).closest("tr")!;
+    fireEvent.click(within(row).getByTitle("Remove"));
+
+    expect(api.removeTicker).toHaveBeenCalledWith("AAPL");
+    expect(screen.queryByText("AAPL")).not.toBeInTheDocument();
+    expect(screen.getByText("MSFT")).toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("restores a ticker whose removal the API rejects", async () => {
+    vi.mocked(api.getWatchlist).mockResolvedValue([{ ticker: "AAPL" }]);
+    vi.mocked(api.removeTicker).mockRejectedValueOnce(new Error("500"));
+    render(
+      <Watchlist
+        prices={{}}
+        priceHistory={{}}
+        selectedTicker={null}
+        onSelectTicker={vi.fn()}
+      />
+    );
+    const row = (await screen.findByText("AAPL")).closest("tr")!;
+    fireEvent.click(within(row).getByTitle("Remove"));
+
+    expect(api.removeTicker).toHaveBeenCalledWith("AAPL");
+    expect(await screen.findByText("AAPL")).toBeInTheDocument();
   });
 
   it("calls onSelectTicker when clicking a row", async () => {

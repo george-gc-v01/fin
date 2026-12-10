@@ -106,7 +106,10 @@ describe("ChatPanel", () => {
     fireEvent.change(input, { target: { value: "test" } });
     fireEvent.click(screen.getByText("Send"));
 
-    // Input should be disabled during loading
+    // Loading indicator shows and input is disabled while waiting
+    expect(
+      screen.getByRole("status", { name: "Waiting for response" })
+    ).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Message...")).toBeDisabled();
 
     // Resolve the promise
@@ -115,6 +118,71 @@ describe("ChatPanel", () => {
     await waitFor(() => {
       expect(screen.getByPlaceholderText("Message...")).not.toBeDisabled();
     });
+    expect(screen.getByText("done")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { name: "Waiting for response" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides the loading indicator after an error", async () => {
+    vi.mocked(api.chat).mockRejectedValue(new Error("fail"));
+
+    render(<ChatPanel />);
+    fireEvent.change(screen.getByPlaceholderText("Message..."), {
+      target: { value: "test" },
+    });
+    fireEvent.click(screen.getByText("Send"));
+
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    await screen.findByText("Error: failed to get response.");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shows inline confirmations for multiple trades and watchlist changes", async () => {
+    vi.mocked(api.chat).mockResolvedValue({
+      message: "Rebalanced.",
+      trades: [
+        { ticker: "AAPL", side: "sell", quantity: 5 },
+        { ticker: "NVDA", side: "buy", quantity: 2 },
+      ],
+      watchlist_changes: [
+        { ticker: "PYPL", action: "remove" },
+        { ticker: "AMD", action: "add" },
+      ],
+    });
+
+    render(<ChatPanel />);
+    fireEvent.change(screen.getByPlaceholderText("Message..."), {
+      target: { value: "rebalance" },
+    });
+    fireEvent.click(screen.getByText("Send"));
+
+    expect(await screen.findByText("Sold 5 AAPL")).toHaveClass("text-red");
+    expect(screen.getByText("Bought 2 NVDA")).toHaveClass("text-green");
+    expect(screen.getByText("Removed PYPL from watchlist")).toBeInTheDocument();
+    expect(screen.getByText("Added AMD to watchlist")).toBeInTheDocument();
+  });
+
+  it("keeps conversation history across messages", async () => {
+    vi.mocked(api.chat)
+      .mockResolvedValueOnce({ message: "First reply" })
+      .mockResolvedValueOnce({ message: "Second reply" });
+
+    render(<ChatPanel />);
+    const input = screen.getByPlaceholderText("Message...");
+    fireEvent.change(input, { target: { value: "one" } });
+    fireEvent.click(screen.getByText("Send"));
+    await screen.findByText("First reply");
+
+    fireEvent.change(input, { target: { value: "two" } });
+    fireEvent.click(screen.getByText("Send"));
+    await screen.findByText("Second reply");
+
+    for (const text of ["one", "First reply", "two", "Second reply"]) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+    expect(api.chat).toHaveBeenNthCalledWith(1, "one");
+    expect(api.chat).toHaveBeenNthCalledWith(2, "two");
   });
 
   it("calls onDataRefresh after trades", async () => {

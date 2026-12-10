@@ -12,6 +12,7 @@ import PositionsTable from "@/components/PositionsTable";
 import TradeBar from "@/components/TradeBar";
 import { useMarketData } from "@/hooks/useMarketData";
 import { api, type PortfolioResponse } from "@/lib/api";
+import { liveTotalValue } from "@/lib/portfolio";
 
 function usePortfolio() {
   const [portfolio, setPortfolio] = useState<PortfolioResponse>({
@@ -47,7 +48,7 @@ export default function Home() {
   return (
     <div className="flex h-screen flex-col overflow-hidden">
       <Header
-        totalValue={portfolio.total_value}
+        totalValue={liveTotalValue(portfolio, prices)}
         cashBalance={portfolio.cash_balance}
         connectionStatus={connectionStatus}
       />

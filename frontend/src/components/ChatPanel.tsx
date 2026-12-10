@@ -194,7 +194,7 @@ function ActionBadge({ text, variant }: { text: string; variant: "green" | "red"
 
 function LoadingDots() {
   return (
-    <div className="flex gap-1 px-3 py-2">
+    <div role="status" aria-label="Waiting for response" className="flex gap-1 px-3 py-2">
       <span className="h-2 w-2 animate-pulse rounded-full bg-text-secondary" />
       <span className="h-2 w-2 animate-pulse rounded-full bg-text-secondary [animation-delay:150ms]" />
       <span className="h-2 w-2 animate-pulse rounded-full bg-text-secondary [animation-delay:300ms]" />
