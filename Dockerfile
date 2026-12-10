@@ -24,4 +24,6 @@ EXPOSE 8000
 
 WORKDIR /app/backend
 
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# --no-sync: the venv was synced at build time (without dev deps); a plain
+# `uv run` would install the dev group into the container on every start.
+CMD ["uv", "run", "--no-sync", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

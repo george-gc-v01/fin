@@ -44,6 +44,7 @@ export default function Home() {
   const { prices, connectionStatus, priceHistory } = useMarketData();
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
   const { portfolio, refresh: refreshPortfolio } = usePortfolio();
+  const [watchlistVersion, setWatchlistVersion] = useState(0);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
@@ -65,6 +66,7 @@ export default function Home() {
                 priceHistory={priceHistory}
                 selectedTicker={selectedTicker}
                 onSelectTicker={setSelectedTicker}
+                refreshKey={watchlistVersion}
               />
             </Panel>
 
@@ -97,7 +99,12 @@ export default function Home() {
         </div>
 
         {/* Chat sidebar */}
-        <ChatPanel onDataRefresh={refreshPortfolio} />
+        <ChatPanel
+          onDataRefresh={() => {
+            refreshPortfolio();
+            setWatchlistVersion((v) => v + 1);
+          }}
+        />
       </div>
     </div>
   );

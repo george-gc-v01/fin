@@ -16,6 +16,8 @@ interface WatchlistProps {
   priceHistory: Record<string, { price: number }[]>;
   selectedTicker: string | null;
   onSelectTicker: (ticker: string) => void;
+  /** Bump to re-fetch the watchlist (e.g. after the AI chat changed it). */
+  refreshKey?: number;
 }
 
 export default function Watchlist({
@@ -23,6 +25,7 @@ export default function Watchlist({
   priceHistory,
   selectedTicker,
   onSelectTicker,
+  refreshKey = 0,
 }: WatchlistProps) {
   const [tickers, setTickers] = useState<string[]>([]);
   const [newTicker, setNewTicker] = useState("");
@@ -31,7 +34,7 @@ export default function Watchlist({
     api.getWatchlist().then((items) => {
       setTickers(items.map((i) => i.ticker));
     }).catch(() => {});
-  }, []);
+  }, [refreshKey]);
 
   const addTicker = useCallback(() => {
     const t = newTicker.trim().toUpperCase();

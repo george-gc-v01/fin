@@ -19,8 +19,18 @@ Template: `.env.example`.
 - HTTP errors are logged and skipped. The poll loop keeps running.
 - It polls `DEFAULT_TICKERS`, not the live watchlist (fin-uqd.9).
 
+## Start/stop scripts
+
+`scripts/start_mac.sh`, `stop_mac.sh` and the Windows `.ps1` equivalents read these from the shell
+environment (not from `.env`). They are not passed into the container.
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `FINALLY_PORT` | `8000` | Host port mapped to the container's 8000. |
+| `FINALLY_CONTAINER` | `finally` | Container name to create and remove. |
+| `FINALLY_IMAGE` | `finally` | Image tag to build and run. |
+| `FINALLY_VOLUME` | `finally-data` | Named volume mounted at `/app/db`. |
+
 ## Known gaps (code vs PLAN.md)
 
-| Gap | Bead |
-|-----|------|
-| The Docker image's working directory is `/app/backend`, so the default `DB_PATH` misses the `/app/db` volume | fin-uqd.1 |
+None. (fin-uqd.1, where the DB was written outside the `/app/db` volume, is fixed: verified in fin-uqd.7.)

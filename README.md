@@ -4,6 +4,19 @@ A new version of FinAlly for Gastown to work on
 The specification is [SPEC.md](SPEC.md). Agent reference docs live in [planning/](planning/README.md):
 the spec copy ([PLAN.md](planning/PLAN.md)), the API contract, SSE format, DB schema and environment variables.
 
+## Running
+
+```bash
+cp .env.example .env          # add OPENROUTER_API_KEY, or set LLM_MOCK=true
+./scripts/start_mac.sh        # builds on first run; --build forces a rebuild
+./scripts/stop_mac.sh         # removes the container, keeps the finally-data volume
+```
+
+The app is served at http://localhost:8000. To run on another port or side by
+side with another copy, override any of `FINALLY_PORT`, `FINALLY_CONTAINER`,
+`FINALLY_IMAGE` and `FINALLY_VOLUME`, e.g. `FINALLY_PORT=8010 ./scripts/start_mac.sh`
+(the Windows scripts read the same environment variables).
+
 ## Testing
 
 ### End-to-end (Playwright)
