@@ -1,0 +1,43 @@
+# E2E test harness: the app container plus a Playwright container.
+# Run from the repo root:
+#   docker compose -f test/docker-compose.test.yml up --build --exit-code-from playwright
+# Relative paths below resolve against this file's directory (test/).
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      - LLM_MOCK=true
+      - MASSIVE_API_KEY=
+      - DB_PATH=/tmp/test.db
+    # tmpfs so every container start (even a reused container) gets a fresh DB.
+    tmpfs:
+      - /tmp
+    # python:3.12-slim has no curl, so probe the health endpoint with urllib.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  playwright:
+    # Keep this tag in step with the @playwright/test version in package.json.
+    image: mcr.microsoft.com/playwright:v1.52.0-jammy
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      - BASE_URL=http://app:8000
+      - CI=true
+    working_dir: /work
+    volumes:
+      - ./:/work
+      # Keep the container's node_modules out of the host checkout.
+      - /work/node_modules
+    command: sh -c "npm ci --no-audit --no-fund && npx playwright test"
