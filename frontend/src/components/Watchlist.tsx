@@ -5,6 +5,12 @@ import type { PriceUpdate } from "@/hooks/useMarketData";
 import { api } from "@/lib/api";
 import Sparkline from "./Sparkline";
 
+/** How long the solid highlight is held before fading starts. */
+export const FLASH_HOLD_MS = 50;
+/** Matches the .flash-fade transition duration in globals.css. */
+export const FLASH_FADE_MS = 500;
+const FLASH_CLASSES = ["flash-up", "flash-down", "flash-fade"];
+
 interface WatchlistProps {
   prices: Record<string, PriceUpdate>;
   priceHistory: Record<string, { price: number }[]>;
@@ -113,26 +119,33 @@ function WatchlistRow({
   onRemove,
 }: WatchlistRowProps) {
   const rowRef = useRef<HTMLTableRowElement>(null);
-  const prevDirection = useRef<string | null>(null);
 
+  // Flash on every price update (a new priceData object arrives per SSE tick
+  // for this ticker): highlight instantly, fade over FLASH_FADE_MS, then
+  // remove all flash classes.
   useEffect(() => {
     if (!priceData || !rowRef.current) return;
     const dir = priceData.direction;
-    if (dir === "flat" || dir === prevDirection.current) return;
-    prevDirection.current = dir;
+    if (dir !== "up" && dir !== "down") return;
 
     const el = rowRef.current;
-    el.classList.remove("flash-up", "flash-down", "flash-fade");
-    // Force reflow
+    el.classList.remove(...FLASH_CLASSES);
+    // Force reflow so the highlight restarts even on back-to-back ticks
     void el.offsetWidth;
     el.classList.add(dir === "up" ? "flash-up" : "flash-down");
 
-    const timer = setTimeout(() => {
+    const fadeTimer = setTimeout(() => {
       el.classList.remove("flash-up", "flash-down");
       el.classList.add("flash-fade");
-    }, 50);
+    }, FLASH_HOLD_MS);
+    const clearTimer = setTimeout(() => {
+      el.classList.remove(...FLASH_CLASSES);
+    }, FLASH_HOLD_MS + FLASH_FADE_MS);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(clearTimer);
+    };
   }, [priceData]);
 
   const price = priceData?.price;

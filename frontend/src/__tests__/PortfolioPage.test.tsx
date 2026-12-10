@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Mock recharts
@@ -14,23 +14,45 @@ vi.mock("recharts", () => ({
 // Mock lightweight-charts
 vi.mock("lightweight-charts", () => ({
   createChart: () => ({
-    addLineSeries: () => ({ setData: vi.fn(), update: vi.fn() }),
+    addSeries: () => ({ setData: vi.fn(), update: vi.fn() }),
     timeScale: () => ({ fitContent: vi.fn() }),
     applyOptions: vi.fn(),
     remove: vi.fn(),
   }),
   ColorType: { Solid: 0 },
   LineType: { Simple: 0 },
+  LineSeries: {},
 }));
 
-// Mock EventSource for useMarketData
+// jsdom lacks ResizeObserver (used by MainChart)
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+);
+
+// Mock EventSource for useMarketData; tests push "price" events via emit()
 class MockEventSource {
+  static last: MockEventSource | null = null;
   onopen: (() => void) | null = null;
   onmessage: ((e: MessageEvent) => void) | null = null;
   onerror: (() => void) | null = null;
   close = vi.fn();
+  removeEventListener = vi.fn();
+  private listeners: Record<string, ((e: MessageEvent) => void)[]> = {};
   constructor() {
+    MockEventSource.last = this;
     setTimeout(() => this.onopen?.(), 0);
+  }
+  addEventListener(type: string, fn: (e: MessageEvent) => void) {
+    (this.listeners[type] ??= []).push(fn);
+  }
+  emit(type: string, data: unknown) {
+    const event = new MessageEvent(type, { data: JSON.stringify(data) });
+    for (const fn of this.listeners[type] ?? []) fn(event);
   }
 }
 vi.stubGlobal("EventSource", MockEventSource);
@@ -158,6 +180,41 @@ describe("Portfolio Page Integration", () => {
     await waitFor(() => {
       expect(api.getPortfolio).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("updates header total value live from streamed prices", async () => {
+    vi.mocked(api.getPortfolio).mockResolvedValue({
+      cash_balance: 8000.0,
+      total_value: 10000.0,
+      positions: [
+        {
+          ticker: "AAPL",
+          quantity: 10,
+          avg_cost: 200,
+          current_price: 200,
+          unrealized_pnl: 0,
+          pnl_percent: 0,
+        },
+      ],
+    });
+
+    render(<Home />);
+    expect(await screen.findByText("$10,000.00")).toBeInTheDocument();
+
+    act(() => {
+      MockEventSource.last!.emit("price", {
+        ticker: "AAPL",
+        price: 212.5,
+        previous_price: 200,
+        timestamp: "2026-01-01T00:00:01Z",
+        direction: "up",
+      });
+    });
+
+    // 8000 cash + 10 * 212.50; cash itself is unchanged
+    expect(await screen.findByText("$10,125.00")).toBeInTheDocument();
+    expect(screen.getByText("$8,000.00")).toBeInTheDocument();
+    expect(api.getPortfolio).toHaveBeenCalledTimes(1);
   });
 
   it("handles API failure gracefully", async () => {
