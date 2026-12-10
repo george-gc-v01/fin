@@ -1,18 +1,38 @@
 """POST /api/chat — LLM chat with auto-execution of trades and watchlist changes."""
 
+import copy
 import json
+import logging
 import os
 import uuid
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 
 from litellm import acompletion
 
 from app.database import get_db
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
+
+LLM_MODEL = "openrouter/openai/gpt-oss-120b"
+
+# OpenRouter provider routing: send the request to Cerebras only, never fall
+# back to another inference provider.
+OPENROUTER_PROVIDER = {
+    "order": ["cerebras"],
+    "only": ["cerebras"],
+    "allow_fallbacks": False,
+}
+
+LLM_ERROR_MESSAGE = (
+    "Sorry, I couldn't process that request right now. "
+    "No trades or watchlist changes were made. Please try again."
+)
 
 # ---------------------------------------------------------------------------
 # Pydantic models
@@ -25,19 +45,53 @@ class ChatRequest(BaseModel):
 
 class TradeAction(BaseModel):
     ticker: str
-    side: str
-    quantity: float
+    side: Literal["buy", "sell"]
+    quantity: float = Field(gt=0)
 
 
 class WatchlistChange(BaseModel):
     ticker: str
-    action: str  # "add" | "remove"
+    action: Literal["add", "remove"]
 
 
 class ChatResponse(BaseModel):
     message: str
     trades: list[TradeAction] | None = None
     watchlist_changes: list[WatchlistChange] | None = None
+
+
+def _forbid_additional_properties(node):
+    """Recursively set additionalProperties=false on every object schema.
+
+    Strict Structured Outputs (Cerebras) require this on every object.
+    """
+    if isinstance(node, dict):
+        if node.get("type") == "object":
+            node["additionalProperties"] = False
+        for value in node.values():
+            _forbid_additional_properties(value)
+    elif isinstance(node, list):
+        for item in node:
+            _forbid_additional_properties(item)
+    return node
+
+
+def _response_format() -> dict:
+    """Build a strict json_schema response_format from ChatResponse."""
+    schema = _forbid_additional_properties(
+        copy.deepcopy(ChatResponse.model_json_schema())
+    )
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "chat_response",
+            "strict": True,
+            "schema": schema,
+        },
+    }
+
+
+RESPONSE_FORMAT = _response_format()
 
 
 # ---------------------------------------------------------------------------
@@ -332,18 +386,30 @@ async def _execute_watchlist_change(db, ticker: str, action: str) -> str | None:
 
 
 async def _call_llm(messages: list[dict]) -> ChatResponse:
-    """Call LLM via LiteLLM -> OpenRouter and parse structured response."""
-    response = await acompletion(
-        model="openrouter/openai/gpt-oss-120b",
-        messages=messages,
-        extra_body={
-            "response_format": {"type": "json_object"},
-        },
-    )
+    """Call LLM via LiteLLM -> OpenRouter (Cerebras) with Structured Outputs.
 
-    content = response.choices[0].message.content
-    parsed = json.loads(content)
-    return ChatResponse(**parsed)
+    Never raises: API failures and malformed or schema-invalid replies are
+    turned into a chat error message with no actions.
+    """
+    try:
+        response = await acompletion(
+            model=LLM_MODEL,
+            messages=messages,
+            response_format=RESPONSE_FORMAT,
+            extra_body={"provider": OPENROUTER_PROVIDER},
+        )
+    except Exception:
+        logger.exception("LLM request failed")
+        return ChatResponse(message=LLM_ERROR_MESSAGE)
+
+    try:
+        content = response.choices[0].message.content
+        if not content:
+            raise ValueError("empty LLM response")
+        return ChatResponse.model_validate_json(content)
+    except (ValidationError, ValueError, AttributeError, IndexError, TypeError):
+        logger.exception("Malformed LLM response")
+        return ChatResponse(message=LLM_ERROR_MESSAGE)
 
 
 # ---------------------------------------------------------------------------
