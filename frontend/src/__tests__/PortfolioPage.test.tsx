@@ -180,6 +180,11 @@ describe("Portfolio Page Integration", () => {
     await waitFor(() => {
       expect(api.getPortfolio).toHaveBeenCalledTimes(2);
     });
+
+    // ...and so should the P&L history, without waiting for its interval
+    await waitFor(() => {
+      expect(api.getPortfolioHistory).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("updates header total value live from streamed prices", async () => {

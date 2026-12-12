@@ -45,6 +45,12 @@ export default function Home() {
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
   const { portfolio, refresh: refreshPortfolio } = usePortfolio();
   const [watchlistVersion, setWatchlistVersion] = useState(0);
+  const [tradeVersion, setTradeVersion] = useState(0);
+
+  const handleTradeExecuted = useCallback(() => {
+    refreshPortfolio();
+    setTradeVersion((v) => v + 1);
+  }, [refreshPortfolio]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
@@ -84,7 +90,7 @@ export default function Home() {
                 <PortfolioHeatmap positions={portfolio.positions} prices={prices} />
               </Panel>
               <Panel title="P&L" className="flex-1">
-                <PnlChart />
+                <PnlChart refreshKey={tradeVersion} />
               </Panel>
               <Panel title="Positions" className="flex-1 overflow-auto">
                 <PositionsTable positions={portfolio.positions} prices={prices} />
@@ -94,14 +100,14 @@ export default function Home() {
 
           {/* Trade bar */}
           <Panel title="Trade" className="h-14 shrink-0">
-            <TradeBar onTradeExecuted={refreshPortfolio} />
+            <TradeBar onTradeExecuted={handleTradeExecuted} />
           </Panel>
         </div>
 
         {/* Chat sidebar */}
         <ChatPanel
           onDataRefresh={() => {
-            refreshPortfolio();
+            handleTradeExecuted();
             setWatchlistVersion((v) => v + 1);
           }}
         />

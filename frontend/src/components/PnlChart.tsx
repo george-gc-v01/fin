@@ -6,7 +6,22 @@ import { api, type SnapshotResponse } from "@/lib/api";
 
 const REFRESH_MS = 30_000;
 
-export default function PnlChart() {
+// Precision follows the visible range so neighbouring ticks stay distinct.
+function formatAxisValue(value: number, range: number): string {
+  if (range >= 1000) return `$${(value / 1000).toFixed(1)}k`;
+  const digits = range >= 10 ? 0 : 2;
+  return `$${value.toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`;
+}
+
+interface PnlChartProps {
+  /** Change this to refetch immediately, e.g. after a trade. */
+  refreshKey?: number;
+}
+
+export default function PnlChart({ refreshKey = 0 }: PnlChartProps) {
   const [snapshots, setSnapshots] = useState<SnapshotResponse[]>([]);
 
   useEffect(() => {
@@ -27,9 +42,9 @@ export default function PnlChart() {
       mounted = false;
       clearInterval(interval);
     };
-  }, []);
+  }, [refreshKey]);
 
-  if (snapshots.length < 2) {
+  if (snapshots.length === 0) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-text-secondary">
         Waiting for data...
@@ -45,7 +60,9 @@ export default function PnlChart() {
   const values = chartData.map((d) => d.value);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const padding = (max - min) * 0.1 || 100;
+  // The floor keeps ticks at least a cent apart when values barely move.
+  const padding = max === min ? 100 : Math.max((max - min) * 0.1, 0.05);
+  const range = max - min + 2 * padding;
 
   return (
     <ResponsiveContainer width="100%" height="100%">
@@ -56,8 +73,8 @@ export default function PnlChart() {
           tick={{ fontSize: 9, fill: "#8b949e" }}
           tickLine={false}
           axisLine={false}
-          tickFormatter={(v: number) => `$${(v / 1000).toFixed(1)}k`}
-          width={45}
+          tickFormatter={(v: number) => formatAxisValue(v, range)}
+          width={56}
         />
         <Tooltip
           contentStyle={{ background: "#161b22", border: "1px solid #30363d", fontSize: 11 }}
@@ -69,7 +86,8 @@ export default function PnlChart() {
           dataKey="value"
           stroke="#209dd7"
           strokeWidth={1.5}
-          dot={false}
+          // A line needs two points; show a lone snapshot as a dot.
+          dot={chartData.length === 1}
           isAnimationActive={false}
         />
       </LineChart>
