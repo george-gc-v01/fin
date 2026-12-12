@@ -33,13 +33,11 @@ def _item_with_price(ticker: str) -> WatchlistItem:
     update = price_cache.get(ticker)
     if not update:
         return WatchlistItem(ticker=ticker)
-    prev = update.previous_price
-    change_pct = ((update.price - prev) / prev * 100) if prev else None
     return WatchlistItem(
         ticker=ticker,
         price=update.price,
-        previous_price=prev,
-        change_percent=round(change_pct, 2) if change_pct is not None else None,
+        previous_price=update.previous_price,
+        change_percent=update.change_percent,
     )
 
 

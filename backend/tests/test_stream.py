@@ -15,7 +15,7 @@ from app.main import app
 from app.market.cache import price_cache
 from app.market.stream import _price_event_generator
 
-SSE_FIELDS = {"ticker", "price", "previous_price", "timestamp", "direction"}
+SSE_FIELDS = {"ticker", "price", "previous_price", "timestamp", "direction", "change_percent"}
 
 
 @pytest.fixture(autouse=True)

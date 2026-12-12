@@ -134,6 +134,20 @@ async def test_poll_writes_shared_price_format(snapshot):
     assert {p.ticker for p in cache.get_all()} == {"AAPL", "MSFT", "TSLA"}
 
 
+async def test_change_percent_is_measured_from_previous_close(snapshot):
+    cache = PriceCache()
+    client = MassiveClient(
+        ["AAPL", "MSFT"],
+        api_key="k",
+        cache=cache,
+        http_client=_client_returning(lambda req: httpx.Response(200, json=snapshot)),
+    )
+    await client._poll()
+
+    assert cache.get("AAPL").change_percent == 0.86  # 189.57 vs 187.95
+    assert cache.get("MSFT").change_percent == -0.5  # 418.10 vs 420.22
+
+
 async def test_second_poll_tracks_previous_price_and_direction(snapshot):
     responses = [snapshot, json.loads(json.dumps(snapshot))]
     responses[1]["tickers"][0]["lastTrade"]["p"] = 191.0  # AAPL up

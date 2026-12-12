@@ -83,13 +83,13 @@ Snapshots are written every 30 s by a background task (`backend/app/snapshots.py
 ### `GET /api/watchlist`
 ```json
 [
-  {"ticker": "AAPL", "price": 190.02, "previous_price": 190.01, "change_percent": 0.01},
+  {"ticker": "AAPL", "price": 190.02, "previous_price": 190.01, "change_percent": 0.86},
   {"ticker": "PYPL", "price": null, "previous_price": null, "change_percent": null}
 ]
 ```
 - Ordered by `added_at`. The 10 seeded tickers share one timestamp, so their relative order is not guaranteed.
 - `price`, `previous_price` and `change_percent` are `null` when the ticker has no cached price yet (under Massive, until the next poll after it was added).
-- `change_percent` is computed against the previous tick, rounded to 2 decimals (see Known gaps).
+- `change_percent` is the daily change, rounded to 2 decimals. It is the same value the [price stream](SSE.md) sends; see there for the baseline.
 
 ### `POST /api/watchlist`
 Request: `{"ticker": "pypl"}` → 200:
@@ -142,4 +142,3 @@ Response (200):
 | Gap | Bead |
 |-----|------|
 | Chat uses JSON mode, not Structured Outputs, and has no Cerebras provider routing | fin-uqd.2 |
-| `change_percent` is tick-over-tick, not daily | fin-uqd.10 |

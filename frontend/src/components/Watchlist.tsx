@@ -152,11 +152,7 @@ function WatchlistRow({
   }, [priceData]);
 
   const price = priceData?.price;
-  const prevPrice = priceData?.previous_price;
-  const changePct =
-    price != null && prevPrice != null && prevPrice > 0
-      ? ((price - prevPrice) / prevPrice) * 100
-      : null;
+  const changePct = priceData?.change_percent ?? null;
 
   return (
     <tr

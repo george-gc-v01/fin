@@ -66,6 +66,32 @@ def parse_snapshot(data: Any) -> dict[str, float]:
     return prices
 
 
+def parse_prev_closes(data: Any) -> dict[str, float]:
+    """Parse a Polygon snapshot response into ``{ticker: previous day close}``.
+
+    This is the baseline for the daily change. Entries without a ticker or a
+    usable ``prevDay.c`` are skipped.
+    """
+    if not isinstance(data, dict):
+        return {}
+    tickers = data.get("tickers")
+    if not isinstance(tickers, list):
+        return {}
+
+    closes: dict[str, float] = {}
+    for item in tickers:
+        if not isinstance(item, dict):
+            continue
+        ticker = item.get("ticker")
+        prev_day = item.get("prevDay")
+        if not isinstance(ticker, str) or not ticker or not isinstance(prev_day, dict):
+            continue
+        close = _positive_number(prev_day.get("c"))
+        if close is not None:
+            closes[ticker.upper()] = close
+    return closes
+
+
 class MassiveClient(MarketDataProvider):
     """Polls Polygon.io REST API for live market data."""
 
@@ -151,6 +177,7 @@ class MassiveClient(MarketDataProvider):
 
         # Skip tickers removed while the request was in flight.
         tracked = set(self._tickers)
+        prev_closes = parse_prev_closes(data)
         for ticker, price in parse_snapshot(data).items():
             if ticker in tracked:
-                self._cache.update(ticker, price)
+                self._cache.update(ticker, price, reference_price=prev_closes.get(ticker))

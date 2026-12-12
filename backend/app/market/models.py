@@ -10,4 +10,5 @@ class PriceUpdate(BaseModel):
     price: float
     previous_price: float
     timestamp: str
-    direction: str  # "up", "down", or "flat"
+    direction: str  # "up", "down", or "flat" (versus previous_price)
+    change_percent: float  # daily change, versus the session reference price

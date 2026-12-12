@@ -46,3 +46,23 @@ def test_update_stores_timestamp():
     entry = cache.get("AAPL")
     assert entry.timestamp is not None
     assert len(entry.timestamp) > 0
+
+
+def test_change_percent_is_measured_from_first_price_not_previous_tick():
+    cache = PriceCache()
+    assert cache.update("AAPL", 100.0).change_percent == 0.0
+    cache.update("AAPL", 110.0)
+    assert cache.update("AAPL", 105.0).change_percent == 5.0
+
+
+def test_explicit_reference_price_is_used_and_retained():
+    cache = PriceCache()
+    assert cache.update("AAPL", 99.0, reference_price=110.0).change_percent == -10.0
+    assert cache.update("AAPL", 121.0).change_percent == 10.0
+
+
+def test_remove_forgets_reference_price():
+    cache = PriceCache()
+    cache.update("AAPL", 100.0, reference_price=50.0)
+    cache.remove("AAPL")
+    assert cache.update("AAPL", 100.0).change_percent == 0.0
