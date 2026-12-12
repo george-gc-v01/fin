@@ -110,14 +110,20 @@ Response (200):
 ```json
 {
   "message": "Buying 10 shares of NVDA for you.",
-  "trades": [{"ticker": "NVDA", "side": "buy", "quantity": 10.0}],
-  "watchlist_changes": null
+  "trades": [{"ticker": "NVDA", "side": "buy", "quantity": 10.0, "price": 880.12}],
+  "watchlist_changes": null,
+  "errors": null
 }
 ```
-- `trades` and `watchlist_changes` are arrays or `null` (never omitted).
+- `trades`, `watchlist_changes` and `errors` are arrays or `null` (never omitted).
 - Actions are executed automatically, trades first, then watchlist changes.
-- When an action fails, the error is appended to `message` as
-  `"\n\n(Errors: <err>; <err>)"`. The failed action **still appears** in `trades` / `watchlist_changes`.
+- Chat trades go through the same code as `POST /api/portfolio/trade`
+  (`execute_trade_in_db` in `portfolio.py`): same validation, fill at the live cached price,
+  post-trade snapshot. `price` is the fill price.
+- `trades` / `watchlist_changes` list only the actions that actually executed. Failed actions
+  are listed in `errors` and also appended to `message` as `"\n\n(Errors: <err>; <err>)"`.
+- The LLM is sent the portfolio context: cash, positions with current price and unrealized P&L,
+  total portfolio value, and the watchlist with live prices.
 - Both the user message and the reply are stored in `chat_messages` (see DATABASE.md).
 - The last 20 stored messages are sent to the LLM as history.
 - `LLM_MOCK=true` returns keyword-driven canned replies (`_mock_response` in `chat.py`):
@@ -135,7 +141,6 @@ Response (200):
 
 | Gap | Bead |
 |-----|------|
-| Chat trades fill at a hardcoded $150 (buy) or `avg_cost` (sell), skip the post-trade snapshot, echo failed trades as if executed, and the LLM context has no live prices or P&L | fin-uqd.8 |
 | Chat uses JSON mode, not Structured Outputs, and has no Cerebras provider routing | fin-uqd.2 |
 | Tickers added to the watchlist never get prices, so they cannot be traded | fin-uqd.9 |
 | `change_percent` is tick-over-tick, not daily | fin-uqd.10 |

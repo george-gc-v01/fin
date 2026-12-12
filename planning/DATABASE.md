@@ -79,9 +79,10 @@ CREATE TABLE chat_messages (
 - **Snapshot loop** (`snapshots.py`): every 30 s, inserts a snapshot valued at cache prices (falling back to `avg_cost`).
 - **Chat** (`chat.py`): stores the user row (`actions` NULL) and the assistant row. The two share one `created_at`.
   The assistant's `actions` is NULL when the reply had no actions, otherwise e.g.
-  `{"trades": [{"ticker": "NVDA", "side": "buy", "quantity": 10.0}]}` or
-  `{"watchlist_changes": [{"ticker": "PYPL", "action": "add"}]}`. Keys are omitted when null.
-  Chat trades commit per action and write no snapshot (fin-uqd.8).
+  `{"trades": [{"ticker": "NVDA", "side": "buy", "quantity": 10.0, "price": 880.12}]}` or
+  `{"watchlist_changes": [{"ticker": "PYPL", "action": "add"}]}` or `{"errors": ["..."]}`.
+  Only executed actions are recorded; failures go in `errors`. Keys are omitted when null.
+  Each chat trade runs the same Trade path as above (one commit and one snapshot per trade).
 
 ## Known gaps (code vs PLAN.md)
 
