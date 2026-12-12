@@ -30,6 +30,7 @@ function live(ticker: string, price: number): PriceMap {
       previous_price: price,
       timestamp: "2026-01-01T00:00:00Z",
       direction: "flat",
+      change_percent: 0,
     },
   };
 }

@@ -9,6 +9,8 @@ export interface PriceUpdate {
   previous_price: number;
   timestamp: string;
   direction: "up" | "down" | "flat";
+  /** Daily change in percent, versus the session open / previous close. */
+  change_percent: number;
 }
 
 export type PriceMap = Record<string, PriceUpdate>;

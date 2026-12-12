@@ -28,6 +28,7 @@ const basePrices = {
     previous_price: 149.0,
     timestamp: "2026-01-01T00:00:00Z",
     direction: "up" as const,
+    change_percent: -2.5,
   },
 };
 
@@ -76,6 +77,8 @@ describe("Watchlist", () => {
 
     expect(await screen.findByText("AAPL")).toBeInTheDocument();
     expect(screen.getByText("150.25")).toBeInTheDocument();
+    // The server's daily change, not the (positive) tick-over-tick move
+    expect(screen.getByText("-2.50%")).toBeInTheDocument();
   });
 
   it("adds a ticker via input", async () => {

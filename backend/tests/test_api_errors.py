@@ -9,10 +9,10 @@ TRADE = "/api/portfolio/trade"
 
 @pytest.fixture(autouse=True)
 def seed_prices():
-    price_cache._prices.clear()
+    price_cache.clear()
     price_cache.update("AAPL", 150.0)
     yield
-    price_cache._prices.clear()
+    price_cache.clear()
 
 
 async def _assert_portfolio_untouched(client):

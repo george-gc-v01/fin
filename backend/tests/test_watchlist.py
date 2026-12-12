@@ -8,9 +8,9 @@ from app.market.cache import price_cache
 
 @pytest.fixture(autouse=True)
 def clear_prices():
-    price_cache._prices.clear()
+    price_cache.clear()
     yield
-    price_cache._prices.clear()
+    price_cache.clear()
 
 
 async def _tickers(client) -> list[str]:
@@ -28,6 +28,7 @@ async def test_get_returns_default_seed_tickers(client):
 
 async def test_get_includes_latest_prices(client):
     price_cache.update("AAPL", 200.0)
+    price_cache.update("AAPL", 220.0)
     price_cache.update("AAPL", 210.0)
 
     resp = await client.get("/api/watchlist")
@@ -36,7 +37,7 @@ async def test_get_includes_latest_prices(client):
 
     aapl = items["AAPL"]
     assert aapl["price"] == 210.0
-    assert aapl["previous_price"] == 200.0
+    assert aapl["previous_price"] == 220.0
     assert aapl["change_percent"] == 5.0
 
 

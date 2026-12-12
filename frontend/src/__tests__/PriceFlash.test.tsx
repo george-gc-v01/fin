@@ -32,6 +32,7 @@ function tick(
       previous_price,
       timestamp: new Date().toISOString(),
       direction,
+      change_percent: 0,
     },
   };
 }
