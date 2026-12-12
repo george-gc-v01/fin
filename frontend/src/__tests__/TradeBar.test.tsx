@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import TradeBar from "@/components/TradeBar";
 
@@ -219,5 +219,75 @@ describe("TradeBar", () => {
         side: "buy",
       });
     });
+  });
+
+  it("sends fractional quantities without truncating", async () => {
+    vi.mocked(api.trade).mockResolvedValue({
+      id: "t6",
+      ticker: "AAPL",
+      side: "buy",
+      quantity: 0.5,
+      price: 150.0,
+      executed_at: "2026-01-01T00:00:00Z",
+    });
+
+    render(<TradeBar onTradeExecuted={onTradeExecuted} />);
+    const qtyInput = screen.getByPlaceholderText("Qty");
+    expect(qtyInput).toHaveAttribute("step", "any");
+    fireEvent.change(screen.getByPlaceholderText("Ticker"), {
+      target: { value: "AAPL" },
+    });
+    fireEvent.change(qtyInput, { target: { value: "0.5" } });
+    fireEvent.click(screen.getByText("BUY"));
+
+    await waitFor(() => {
+      expect(api.trade).toHaveBeenCalledWith({
+        ticker: "AAPL",
+        quantity: 0.5,
+        side: "buy",
+      });
+    });
+  });
+
+  it("keeps a newer status for a full 3s despite an earlier trade's timer", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.trade)
+        .mockResolvedValueOnce({
+          id: "t7",
+          ticker: "AAPL",
+          side: "buy",
+          quantity: 1,
+          price: 150.0,
+          executed_at: "2026-01-01T00:00:00Z",
+        })
+        .mockRejectedValueOnce(new Error("Insufficient shares"));
+
+      render(<TradeBar onTradeExecuted={onTradeExecuted} />);
+      const trade = async (side: "BUY" | "SELL") => {
+        fireEvent.change(screen.getByPlaceholderText("Ticker"), {
+          target: { value: "AAPL" },
+        });
+        fireEvent.change(screen.getByPlaceholderText("Qty"), {
+          target: { value: "1" },
+        });
+        await act(async () => {
+          fireEvent.click(screen.getByText(side));
+        });
+      };
+
+      await trade("BUY");
+      act(() => vi.advanceTimersByTime(2000));
+      await trade("SELL");
+
+      // Past the first trade's 3s mark, short of the second's.
+      act(() => vi.advanceTimersByTime(2999));
+      expect(screen.getByText("Error: Insufficient shares")).toBeInTheDocument();
+
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.queryByText("Error: Insufficient shares")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
