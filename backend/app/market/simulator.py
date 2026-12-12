@@ -3,11 +3,12 @@
 import asyncio
 import math
 import random
+from collections.abc import Iterable
 
 import numpy as np
 
 from app.market.cache import PriceCache, price_cache
-from app.market.interface import MarketDataProvider
+from app.market.interface import MarketDataProvider, normalize_ticker
 
 # Seed prices and per-ticker parameters (annual drift, annual volatility)
 TICKER_CONFIG = {
@@ -49,29 +50,103 @@ def _build_correlation_matrix(tickers: list[str]) -> np.ndarray:
     return corr
 
 
-class Simulator(MarketDataProvider):
-    """GBM-based market data simulator."""
+# Parameters for tickers outside TICKER_CONFIG (e.g. added to the watchlist).
+# The seed price is drawn from a per-ticker RNG so a symbol always starts at
+# the same plausible price.
+UNKNOWN_SEED_MIN = 20.0
+UNKNOWN_SEED_MAX = 400.0
+UNKNOWN_DRIFT = 0.08
+UNKNOWN_VOL_MIN = 0.20
+UNKNOWN_VOL_MAX = 0.45
 
-    def __init__(self, cache: PriceCache | None = None):
+
+def ticker_params(ticker: str) -> dict[str, float]:
+    """Return ``{seed, drift, vol}`` for a ticker.
+
+    Known tickers use TICKER_CONFIG; any other symbol gets a plausible random
+    seed price and volatility, deterministic for that symbol.
+    """
+    if ticker in TICKER_CONFIG:
+        return dict(TICKER_CONFIG[ticker])
+    rng = random.Random(f"finally-sim:{ticker}")
+    return {
+        "seed": round(rng.uniform(UNKNOWN_SEED_MIN, UNKNOWN_SEED_MAX), 2),
+        "drift": UNKNOWN_DRIFT,
+        "vol": round(rng.uniform(UNKNOWN_VOL_MIN, UNKNOWN_VOL_MAX), 2),
+    }
+
+
+class Simulator(MarketDataProvider):
+    """GBM-based market data simulator over a dynamic set of tickers."""
+
+    def __init__(
+        self,
+        cache: PriceCache | None = None,
+        tickers: Iterable[str] | None = None,
+    ):
         self._cache = cache if cache is not None else price_cache
         self._task: asyncio.Task | None = None
-        self._tickers = list(TICKER_CONFIG.keys())
-        self._prices = {t: cfg["seed"] for t, cfg in TICKER_CONFIG.items()}
+        self._started = False
         self._dt = UPDATE_INTERVAL / (252 * 6.5 * 3600)  # fraction of trading year
 
-        # Precompute Cholesky decomposition for correlated random draws
+        self._tickers: list[str] = []
+        self._params: dict[str, dict[str, float]] = {}
+        self._prices: dict[str, float] = {}
+        self._cholesky = np.zeros((0, 0))
+
+        initial = TICKER_CONFIG.keys() if tickers is None else tickers
+        for ticker in initial:
+            self._track(normalize_ticker(ticker))
+        self._rebuild_correlation()
+
+    def get_tickers(self) -> list[str]:
+        return list(self._tickers)
+
+    def add_ticker(self, ticker: str) -> None:
+        """Start simulating ``ticker``; its seed price is cached right away."""
+        ticker = normalize_ticker(ticker)
+        if not ticker or ticker in self._params:
+            return
+        self._track(ticker)
+        self._rebuild_correlation()
+        if self._started:
+            self._cache.update(ticker, self._prices[ticker])
+
+    def remove_ticker(self, ticker: str) -> None:
+        """Stop simulating ``ticker`` and drop it from the cache."""
+        ticker = normalize_ticker(ticker)
+        if ticker not in self._params:
+            return
+        self._tickers.remove(ticker)
+        del self._params[ticker]
+        del self._prices[ticker]
+        self._rebuild_correlation()
+        self._cache.remove(ticker)
+
+    def _track(self, ticker: str) -> None:
+        if not ticker or ticker in self._params:
+            return
+        params = ticker_params(ticker)
+        self._tickers.append(ticker)
+        self._params[ticker] = params
+        self._prices[ticker] = params["seed"]
+
+    def _rebuild_correlation(self) -> None:
+        """Recompute the Cholesky factor for the current ticker set."""
         corr = _build_correlation_matrix(self._tickers)
-        self._cholesky = np.linalg.cholesky(corr)
+        self._cholesky = np.linalg.cholesky(corr) if self._tickers else np.zeros((0, 0))
 
     async def start(self) -> None:
         """Start the simulation loop."""
         # Seed initial prices into cache
         for ticker, price in self._prices.items():
             self._cache.update(ticker, price)
+        self._started = True
         self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
         """Stop the simulation loop."""
+        self._started = False
         if self._task:
             self._task.cancel()
             try:
@@ -89,14 +164,16 @@ class Simulator(MarketDataProvider):
     def _step(self) -> None:
         """Advance all prices by one GBM step with correlation."""
         n = len(self._tickers)
+        if n == 0:
+            return
         # Correlated normal draws
         z_independent = np.random.standard_normal(n)
         z_correlated = self._cholesky @ z_independent
 
         for i, ticker in enumerate(self._tickers):
-            cfg = TICKER_CONFIG[ticker]
-            drift = cfg["drift"]
-            vol = cfg["vol"]
+            params = self._params[ticker]
+            drift = params["drift"]
+            vol = params["vol"]
             s = self._prices[ticker]
 
             # GBM: dS = S * (mu*dt + sigma*sqrt(dt)*Z)

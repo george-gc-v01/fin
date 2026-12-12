@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from app.database import get_db
 from app.market.cache import price_cache
+from app.market.tracking import sync_tracked_tickers
 
 router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
 
@@ -84,6 +85,7 @@ async def add_ticker(body: AddTickerRequest):
             (str(uuid.uuid4()), ticker, now),
         )
         await db.commit()
+        await sync_tracked_tickers(db)
         return _item_with_price(ticker)
     finally:
         await db.close()
@@ -102,6 +104,7 @@ async def remove_ticker(ticker: str):
         await db.commit()
         if cursor.rowcount == 0:
             raise HTTPException(status_code=404, detail=f"{ticker} not in watchlist")
+        await sync_tracked_tickers(db)
         return {"ok": True}
     finally:
         await db.close()

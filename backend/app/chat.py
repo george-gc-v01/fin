@@ -15,6 +15,7 @@ from litellm import acompletion
 
 from app.database import get_db
 from app.market.cache import price_cache
+from app.market.tracking import sync_tracked_tickers
 from app.portfolio import TradeError, execute_trade_in_db
 
 logger = logging.getLogger(__name__)
@@ -419,6 +420,8 @@ async def chat(req: ChatRequest):
                 applied_changes.append(
                     WatchlistChange(ticker=change.ticker.upper(), action=change.action)
                 )
+        if applied_changes:
+            await sync_tracked_tickers(db)
 
         reply = ChatReply(
             message=result.message,

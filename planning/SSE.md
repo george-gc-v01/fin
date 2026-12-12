@@ -32,11 +32,11 @@ data: {"ticker":"AAPL","price":190.02,"previous_price":190.01,"timestamp":"2026-
 
 ## Which tickers appear
 
-All tickers in the in-memory cache, written by the active provider:
-- **Simulator** (default): the 10 seeded tickers in `TICKER_CONFIG`, updated every 0.5 s.
-- **Massive** (`MASSIVE_API_KEY` set): `DEFAULT_TICKERS`, polled every `MASSIVE_POLL_INTERVAL` seconds.
-
-The stream does not read the watchlist table. Tickers added later get no events; removed tickers keep streaming (fin-uqd.9).
+All tickers in the in-memory cache, written by the active provider. The provider tracks the union of the watchlist and held positions (`app/market/tracking.py`):
+- At startup it is built with the tickers in the `watchlist` and `positions` tables.
+- Watchlist adds and removes (REST or chat) and trades re-sync it. A newly tracked ticker starts streaming; an untracked one is removed from the cache and its events stop. A ticker removed from the watchlist keeps streaming while a position in it is held.
+- **Simulator** (default): updates every 0.5 s. The 10 seeded tickers use `TICKER_CONFIG`; any other symbol gets a plausible random seed price and volatility, the same for a given symbol each time, and appears in the stream immediately.
+- **Massive** (`MASSIVE_API_KEY` set): polls the tracked tickers every `MASSIVE_POLL_INTERVAL` seconds. A newly added ticker appears after the next poll.
 
 ## Client behaviour
 

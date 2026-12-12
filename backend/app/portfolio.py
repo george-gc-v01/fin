@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.database import get_db
 from app.market.cache import price_cache
+from app.market.tracking import sync_tracked_tickers
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
@@ -226,6 +227,9 @@ async def execute_trade_in_db(db, ticker: str, side: str, quantity: float) -> Tr
     await take_snapshot(db)
 
     await db.commit()
+
+    # A position opened or closed changes which tickers need prices
+    await sync_tracked_tickers(db)
     return TradeResponse(
         id=trade_id,
         ticker=ticker,
