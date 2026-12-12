@@ -1,6 +1,6 @@
 # Database (as implemented)
 
-Source: `backend/app/database.py` (schema, seed, connection helper).
+Source: `backend/db/schema.py` (schema), `backend/db/seed.py` (seed data), `backend/app/database.py` (location, connection helper, `init_db`).
 
 ## Location and lifecycle
 
@@ -89,4 +89,3 @@ CREATE TABLE chat_messages (
 | Gap | Bead |
 |-----|------|
 | In Docker, `DB_PATH` resolves to `/app/backend/db/finally.db`, outside the `/app/db` volume, so data is lost when the container is recreated | fin-uqd.1 |
-| Schema and seed live inline in `backend/app/database.py`, not in `backend/db/`. `backend/app/prices.py` is an unused duplicate price cache | fin-uqd.11 |
