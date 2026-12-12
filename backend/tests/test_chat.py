@@ -4,10 +4,26 @@ import os
 
 os.environ["LLM_MOCK"] = "true"
 
+import json
+
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from app.main import app
+from app.market.cache import price_cache
+
+# Live prices seeded into the price cache for every test
+LIVE_PRICES = {"AAPL": 150.0, "TSLA": 250.0, "NVDA": 880.0, "PYPL": 70.0}
+
+
+@pytest.fixture(autouse=True)
+def seed_prices():
+    price_cache._prices.clear()
+    for ticker, price in LIVE_PRICES.items():
+        price_cache.update(ticker, price)
+    yield
+    price_cache._prices.clear()
 
 
 @pytest_asyncio.fixture
@@ -39,56 +55,151 @@ async def test_chat_greeting(client):
     assert data["watchlist_changes"] is None
 
 
+async def _assistant_actions():
+    """Return the parsed actions JSON of the most recent assistant message."""
+    import app.database as database
+
+    db = await database.get_db()
+    try:
+        cur = await db.execute(
+            "SELECT actions FROM chat_messages WHERE role = 'assistant' "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        )
+        row = await cur.fetchone()
+        return json.loads(row["actions"]) if row["actions"] else None
+    finally:
+        await db.close()
+
+
 async def test_chat_buy_aapl(client):
-    """Mock buy always buys 10 shares of the matched ticker at $150."""
+    """Mock buy buys 10 shares of the matched ticker at the live price."""
     resp = await client.post("/api/chat", json={"message": "buy some AAPL"})
     assert resp.status_code == 200
     data = resp.json()
-    assert data["trades"] is not None
-    assert len(data["trades"]) == 1
-    trade = data["trades"][0]
-    assert trade["ticker"] == "AAPL"
-    assert trade["side"] == "buy"
-    assert trade["quantity"] == 10
-    # No errors appended
+    assert data["trades"] == [
+        {"ticker": "AAPL", "side": "buy", "quantity": 10, "price": 150.0}
+    ]
+    assert data["errors"] is None
     assert "Errors" not in data["message"]
+
+    portfolio = (await client.get("/api/portfolio")).json()
+    assert portfolio["cash_balance"] == 10000.0 - 10 * 150.0
+
+
+async def test_chat_buy_fills_at_live_price_not_placeholder(client):
+    """Regression: buys used to fill at a hardcoded $150, creating fake P&L."""
+    resp = await client.post("/api/chat", json={"message": "buy NVDA"})
+    data = resp.json()
+    assert data["trades"][0]["price"] == 880.0
+
+    portfolio = (await client.get("/api/portfolio")).json()
+    assert portfolio["cash_balance"] == 10000.0 - 10 * 880.0
+    [pos] = portfolio["positions"]
+    assert pos["ticker"] == "NVDA"
+    assert pos["avg_cost"] == 880.0
+    assert pos["unrealized_pnl"] == 0.0
+    assert portfolio["total_value"] == 10000.0
+
+
+async def test_chat_sell_fills_at_live_price_not_avg_cost(client):
+    """Regression: sells used to fill at the position's avg_cost."""
+    await client.post("/api/chat", json={"message": "buy some TSLA"})  # 10 @ 250
+    price_cache.update("TSLA", 300.0)
+
+    resp = await client.post("/api/chat", json={"message": "sell some TSLA"})
+    data = resp.json()
+    assert data["trades"] == [
+        {"ticker": "TSLA", "side": "sell", "quantity": 10, "price": 300.0}
+    ]
+    assert data["errors"] is None
+
+    portfolio = (await client.get("/api/portfolio")).json()
+    assert portfolio["positions"] == []
+    assert portfolio["cash_balance"] == 10000.0 - 2500.0 + 3000.0
 
 
 async def test_chat_sell_insufficient(client):
-    """Selling without owning shares should report error in message."""
+    """Selling without owning shares: error reported, trade not echoed."""
     resp = await client.post("/api/chat", json={"message": "sell some AAPL"})
     assert resp.status_code == 200
     data = resp.json()
-    # Upstream appends errors to message
-    assert "Insufficient" in data["message"] or "Errors" in data["message"]
-
-
-async def test_chat_buy_then_sell(client):
-    """Buy then sell should succeed."""
-    # Buy first (10 shares at $150 = $1500)
-    resp = await client.post("/api/chat", json={"message": "buy some TSLA"})
-    data = resp.json()
-    assert data["trades"][0]["ticker"] == "TSLA"
-    assert "Errors" not in data["message"]
-
-    # Sell (10 shares at avg cost)
-    resp = await client.post("/api/chat", json={"message": "sell some TSLA"})
-    data = resp.json()
-    assert "Insufficient" not in data["message"]
+    assert "Insufficient shares" in data["message"]
+    assert data["trades"] is None
+    assert len(data["errors"]) == 1
+    assert "Insufficient shares" in data["errors"][0]
 
 
 async def test_chat_buy_insufficient_cash(client):
-    """Buying more than cash allows should fail. 10 * $150 = $1500, so
-    need to exhaust cash first."""
-    # Buy 7 times: 7 * 10 * $150 = $10,500 > $10,000
-    # First 6 buys: 6 * $1500 = $9000 (leaving $1000)
+    """Buying more than cash allows should fail and not be reported as done."""
+    # 6 buys of 10 AAPL @ $150 = $9000, leaving $1000
     for _ in range(6):
         await client.post("/api/chat", json={"message": "buy some AAPL"})
 
     # 7th buy: $1500 > $1000 remaining
     resp = await client.post("/api/chat", json={"message": "buy some AAPL"})
     data = resp.json()
-    assert "Insufficient" in data["message"]
+    assert "Insufficient cash" in data["message"]
+    assert data["trades"] is None
+
+    portfolio = (await client.get("/api/portfolio")).json()
+    assert portfolio["cash_balance"] == 1000.0
+    assert portfolio["positions"][0]["quantity"] == 60
+
+
+async def test_chat_buy_without_live_price_fails(client):
+    """No cached price means no fill (same as the manual trade route)."""
+    price_cache._prices.pop("NVDA")
+    resp = await client.post("/api/chat", json={"message": "buy NVDA"})
+    data = resp.json()
+    assert data["trades"] is None
+    assert data["errors"] == ["No price available for NVDA"]
+
+    portfolio = (await client.get("/api/portfolio")).json()
+    assert portfolio["cash_balance"] == 10000.0
+    assert portfolio["positions"] == []
+
+
+async def test_chat_trade_records_trade_and_snapshot(client):
+    """SPEC §7: a snapshot is recorded immediately after each trade."""
+    history = (await client.get("/api/portfolio/history")).json()
+    assert history == []
+
+    await client.post("/api/chat", json={"message": "buy some AAPL"})
+
+    history = (await client.get("/api/portfolio/history")).json()
+    assert len(history) == 1
+    assert history[0]["total_value"] == 10000.0
+
+    # Failed trades do not snapshot
+    await client.post("/api/chat", json={"message": "sell some NVDA"})
+    history = (await client.get("/api/portfolio/history")).json()
+    assert len(history) == 1
+
+
+async def test_chat_actions_record_only_executed_trades(client):
+    resp = await client.post("/api/chat", json={"message": "buy some TSLA"})
+    assert resp.status_code == 200
+    assert await _assistant_actions() == {
+        "trades": [{"ticker": "TSLA", "side": "buy", "quantity": 10, "price": 250.0}]
+    }
+
+    await client.post("/api/chat", json={"message": "sell some AAPL"})
+    actions = await _assistant_actions()
+    assert "trades" not in actions
+    assert "Insufficient shares" in actions["errors"][0]
+
+    await client.post("/api/chat", json={"message": "hello"})
+    assert await _assistant_actions() is None
+
+
+async def test_chat_watchlist_add_duplicate_not_reported(client):
+    resp = await client.post("/api/chat", json={"message": "add PYPL to watchlist"})
+    assert resp.json()["watchlist_changes"] == [{"ticker": "PYPL", "action": "add"}]
+
+    resp = await client.post("/api/chat", json={"message": "add PYPL to watchlist"})
+    data = resp.json()
+    assert data["watchlist_changes"] is None
+    assert data["errors"] == ["PYPL is already on the watchlist"]
 
 
 async def test_chat_watchlist_add(client):
@@ -124,10 +235,8 @@ async def test_chat_fallback(client):
 # Real (non-mock) LLM path, with LiteLLM's acompletion stubbed out
 # ---------------------------------------------------------------------------
 
-import json  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
-import pytest  # noqa: E402
 
 import app.chat as chat_module  # noqa: E402
 
@@ -214,7 +323,10 @@ async def test_llm_trades_and_watchlist_changes_execute(client, fake_llm):
     assert resp.status_code == 200
     data = resp.json()
     assert data["message"] == "Bought 2 NVDA and added PYPL."
-    assert data["trades"] == [{"ticker": "NVDA", "side": "buy", "quantity": 2}]
+    assert data["trades"] == [
+        {"ticker": "NVDA", "side": "buy", "quantity": 2, "price": 880.0}
+    ]
+    assert data["watchlist_changes"] == [{"ticker": "PYPL", "action": "add"}]
 
     portfolio = (await client.get("/api/portfolio")).json()
     assert any(p["ticker"] == "NVDA" for p in portfolio["positions"])
@@ -234,6 +346,7 @@ async def test_llm_failed_trade_validation_reported_in_reply(client, fake_llm):
     data = resp.json()
     assert data["message"].startswith("Selling 5 AAPL.")
     assert "Insufficient shares" in data["message"]
+    assert data["trades"] is None
 
     portfolio = (await client.get("/api/portfolio")).json()
     assert portfolio["positions"] == []
@@ -285,3 +398,26 @@ async def test_mock_mode_does_not_call_llm(client, monkeypatch):
     resp = await client.post("/api/chat", json={"message": "hello"})
     assert resp.status_code == 200
     assert "FinAlly" in resp.json()["message"]
+
+
+async def test_llm_context_includes_live_prices_and_pnl(client, fake_llm):
+    """SPEC §9 step 1: positions with P&L, watchlist with live prices, total value."""
+    fake_llm.content = json.dumps(
+        {
+            "message": "Bought.",
+            "trades": [{"ticker": "AAPL", "side": "buy", "quantity": 10}],
+        }
+    )
+    await client.post("/api/chat", json={"message": "buy 10 AAPL"})
+    price_cache.update("AAPL", 160.0)
+
+    fake_llm.content = '{"message": "ok"}'
+    await client.post("/api/chat", json={"message": "how am I doing?"})
+
+    context = fake_llm.calls[-1]["messages"][1]["content"]
+    assert "Cash: $8,500.00" in context
+    assert "AAPL: 10 shares, avg cost $150.00, current $160.00" in context
+    assert "unrealized P&L $+100.00 (+6.67%)" in context
+    assert "Total portfolio value: $10,100.00" in context
+    assert "  NVDA: $880.00" in context  # watchlist with live price
+    assert "  MSFT: n/a" in context  # watchlist ticker with no price yet

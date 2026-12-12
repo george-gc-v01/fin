@@ -83,6 +83,10 @@ export interface SnapshotResponse {
 
 export interface ChatResponse {
   message: string;
-  trades?: { ticker: string; side: string; quantity: number }[];
+  /** Only trades that actually executed, with their fill price. */
+  trades?: { ticker: string; side: string; quantity: number; price: number }[];
+  /** Only watchlist changes that were actually applied. */
   watchlist_changes?: { ticker: string; action: string }[];
+  /** Failed trades/watchlist changes (also appended to message). */
+  errors?: string[];
 }

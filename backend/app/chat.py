@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field, ValidationError
 from litellm import acompletion
 
 from app.database import get_db
+from app.market.cache import price_cache
+from app.portfolio import TradeError, execute_trade_in_db
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +57,31 @@ class WatchlistChange(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    """Structured output the LLM must produce (also the mock's output)."""
+
     message: str
     trades: list[TradeAction] | None = None
     watchlist_changes: list[WatchlistChange] | None = None
+
+
+class ExecutedTrade(BaseModel):
+    ticker: str
+    side: Literal["buy", "sell"]
+    quantity: float
+    price: float
+
+
+class ChatReply(BaseModel):
+    """What POST /api/chat returns: only the actions that actually executed.
+
+    Failed trades/watchlist changes are left out of trades/watchlist_changes
+    and reported in errors (and appended to the message).
+    """
+
+    message: str
+    trades: list[ExecutedTrade] | None = None
+    watchlist_changes: list[WatchlistChange] | None = None
+    errors: list[str] | None = None
 
 
 def _forbid_additional_properties(node):
@@ -129,8 +153,16 @@ Rules:
 # ---------------------------------------------------------------------------
 
 
+def _fmt_price(price: float | None) -> str:
+    return f"${price:,.2f}" if price is not None else "n/a"
+
+
 async def _load_portfolio_context(db) -> str:
-    """Build a text summary of the user's portfolio for the LLM."""
+    """Build a text summary of the user's portfolio for the LLM.
+
+    Uses live prices from the price cache: positions with current price and
+    unrealized P&L, total portfolio value, and the watchlist with prices.
+    """
     # Cash balance
     cur = await db.execute(
         "SELECT cash_balance FROM users_profile WHERE id = 'default'"
@@ -146,26 +178,40 @@ async def _load_portfolio_context(db) -> str:
 
     # Watchlist
     cur = await db.execute(
-        "SELECT ticker FROM watchlist WHERE user_id = 'default'"
+        "SELECT ticker FROM watchlist WHERE user_id = 'default' ORDER BY added_at"
     )
     watchlist = [r["ticker"] for r in await cur.fetchall()]
 
     lines = [f"Cash: ${cash:,.2f}"]
 
+    total_value = cash
     if positions:
         lines.append("Positions:")
-        total_cost = 0.0
         for p in positions:
-            value = p["quantity"] * p["avg_cost"]
-            total_cost += value
+            ticker, qty, avg_cost = p["ticker"], p["quantity"], p["avg_cost"]
+            update = price_cache.get(ticker)
+            price = update.price if update else avg_cost
+            value = qty * price
+            pnl = (price - avg_cost) * qty
+            pnl_pct = (price - avg_cost) / avg_cost * 100 if avg_cost else 0.0
+            total_value += value
             lines.append(
-                f"  {p['ticker']}: {p['quantity']} shares @ avg ${p['avg_cost']:.2f}"
+                f"  {ticker}: {qty:g} shares, avg cost ${avg_cost:,.2f}, "
+                f"current {_fmt_price(update.price if update else None)}, "
+                f"value ${value:,.2f}, unrealized P&L ${pnl:+,.2f} ({pnl_pct:+.2f}%)"
             )
-        lines.append(f"Total invested (at cost): ${total_cost:,.2f}")
     else:
         lines.append("Positions: none")
 
-    lines.append(f"Watchlist: {', '.join(watchlist) if watchlist else 'empty'}")
+    lines.append(f"Total portfolio value: ${total_value:,.2f}")
+
+    if watchlist:
+        lines.append("Watchlist:")
+        for ticker in watchlist:
+            update = price_cache.get(ticker)
+            lines.append(f"  {ticker}: {_fmt_price(update.price if update else None)}")
+    else:
+        lines.append("Watchlist: empty")
     return "\n".join(lines)
 
 
@@ -251,105 +297,6 @@ def _mock_response(message: str) -> ChatResponse:
 
 
 # ---------------------------------------------------------------------------
-# Trade execution
-# ---------------------------------------------------------------------------
-
-
-async def _execute_trade(
-    db, ticker: str, side: str, quantity: float
-) -> str | None:
-    """Execute a trade. Returns error string on failure, None on success."""
-    # We need a price. Use avg_cost for sells, or a default for buys.
-    # In a full system this comes from the price cache. For now, use a
-    # placeholder price of 100.0 if no market data is available.
-    # TODO: integrate with market data price cache when available
-    price = 150.0  # default placeholder
-
-    now = datetime.now(timezone.utc).isoformat()
-
-    if side == "buy":
-        cost = price * quantity
-        cur = await db.execute(
-            "SELECT cash_balance FROM users_profile WHERE id = 'default'"
-        )
-        row = await cur.fetchone()
-        cash = row["cash_balance"]
-        if cost > cash:
-            return f"Insufficient cash: need ${cost:,.2f} but only have ${cash:,.2f}"
-
-        # Deduct cash
-        await db.execute(
-            "UPDATE users_profile SET cash_balance = cash_balance - ? WHERE id = 'default'",
-            (cost,),
-        )
-
-        # Upsert position
-        cur = await db.execute(
-            "SELECT quantity, avg_cost FROM positions WHERE user_id = 'default' AND ticker = ?",
-            (ticker,),
-        )
-        existing = await cur.fetchone()
-        if existing:
-            old_qty = existing["quantity"]
-            old_cost = existing["avg_cost"]
-            new_qty = old_qty + quantity
-            new_avg = ((old_qty * old_cost) + (quantity * price)) / new_qty
-            await db.execute(
-                "UPDATE positions SET quantity = ?, avg_cost = ?, updated_at = ? "
-                "WHERE user_id = 'default' AND ticker = ?",
-                (new_qty, new_avg, now, ticker),
-            )
-        else:
-            await db.execute(
-                "INSERT INTO positions (id, user_id, ticker, quantity, avg_cost, updated_at) "
-                "VALUES (?, 'default', ?, ?, ?, ?)",
-                (str(uuid.uuid4()), ticker, quantity, price, now),
-            )
-
-    elif side == "sell":
-        cur = await db.execute(
-            "SELECT quantity, avg_cost FROM positions WHERE user_id = 'default' AND ticker = ?",
-            (ticker,),
-        )
-        existing = await cur.fetchone()
-        if not existing or existing["quantity"] < quantity:
-            held = existing["quantity"] if existing else 0
-            return f"Insufficient shares: want to sell {quantity} {ticker} but hold {held}"
-
-        price = existing["avg_cost"]  # sell at avg cost for now
-        proceeds = price * quantity
-        new_qty = existing["quantity"] - quantity
-
-        await db.execute(
-            "UPDATE users_profile SET cash_balance = cash_balance + ? WHERE id = 'default'",
-            (proceeds,),
-        )
-
-        if new_qty <= 0:
-            await db.execute(
-                "DELETE FROM positions WHERE user_id = 'default' AND ticker = ?",
-                (ticker,),
-            )
-        else:
-            await db.execute(
-                "UPDATE positions SET quantity = ?, updated_at = ? "
-                "WHERE user_id = 'default' AND ticker = ?",
-                (new_qty, now, ticker),
-            )
-    else:
-        return f"Invalid side: {side}"
-
-    # Record trade
-    await db.execute(
-        "INSERT INTO trades (id, user_id, ticker, side, quantity, price, executed_at) "
-        "VALUES (?, 'default', ?, ?, ?, ?, ?)",
-        (str(uuid.uuid4()), ticker, side, quantity, price, now),
-    )
-    await db.commit()
-    return None
-
-
-# ---------------------------------------------------------------------------
 # Watchlist changes
 # ---------------------------------------------------------------------------
 
@@ -417,7 +364,7 @@ async def _call_llm(messages: list[dict]) -> ChatResponse:
 # ---------------------------------------------------------------------------
 
 
-@router.post("/api/chat", response_model=ChatResponse)
+@router.post("/api/chat", response_model=ChatReply)
 async def chat(req: ChatRequest):
     """Send a message and receive a structured response with auto-executed actions."""
     db = await get_db()
@@ -442,28 +389,47 @@ async def chat(req: ChatRequest):
 
             result = await _call_llm(messages)
 
-        # Auto-execute trades
-        errors = []
-        if result.trades:
-            for trade in result.trades:
-                err = await _execute_trade(
+        # Auto-execute trades through the same path as manual trades
+        errors: list[str] = []
+        executed_trades: list[ExecutedTrade] = []
+        for trade in result.trades or []:
+            try:
+                fill = await execute_trade_in_db(
                     db, trade.ticker, trade.side, trade.quantity
                 )
-                if err:
-                    errors.append(err)
+            except TradeError as e:
+                errors.append(str(e))
+                continue
+            executed_trades.append(
+                ExecutedTrade(
+                    ticker=fill.ticker,
+                    side=fill.side,
+                    quantity=fill.quantity,
+                    price=fill.price,
+                )
+            )
 
         # Auto-execute watchlist changes
-        if result.watchlist_changes:
-            for change in result.watchlist_changes:
-                err = await _execute_watchlist_change(
-                    db, change.ticker, change.action
+        applied_changes: list[WatchlistChange] = []
+        for change in result.watchlist_changes or []:
+            err = await _execute_watchlist_change(db, change.ticker, change.action)
+            if err:
+                errors.append(err)
+            else:
+                applied_changes.append(
+                    WatchlistChange(ticker=change.ticker.upper(), action=change.action)
                 )
-                if err:
-                    errors.append(err)
 
-        # Append errors to message if any
+        reply = ChatReply(
+            message=result.message,
+            trades=executed_trades or None,
+            watchlist_changes=applied_changes or None,
+            errors=errors or None,
+        )
+
+        # Append errors to message so the user sees them
         if errors:
-            result.message += "\n\n(Errors: " + "; ".join(errors) + ")"
+            reply.message += "\n\n(Errors: " + "; ".join(errors) + ")"
 
         # Store messages
         now = datetime.now(timezone.utc).isoformat()
@@ -473,17 +439,17 @@ async def chat(req: ChatRequest):
             (str(uuid.uuid4()), req.message, now),
         )
 
-        actions_json = None
-        if result.trades or result.watchlist_changes:
-            actions_json = json.dumps(result.model_dump(exclude={"message"}, exclude_none=True))
+        # Only actions that actually executed (plus any errors) are recorded
+        actions = reply.model_dump(exclude={"message"}, exclude_none=True)
+        actions_json = json.dumps(actions) if actions else None
 
         await db.execute(
             "INSERT INTO chat_messages (id, user_id, role, content, actions, created_at) "
             "VALUES (?, 'default', 'assistant', ?, ?, ?)",
-            (str(uuid.uuid4()), result.message, actions_json, now),
+            (str(uuid.uuid4()), reply.message, actions_json, now),
         )
         await db.commit()
 
-        return result
+        return reply
     finally:
         await db.close()

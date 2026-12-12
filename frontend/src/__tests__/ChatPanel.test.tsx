@@ -52,7 +52,7 @@ describe("ChatPanel", () => {
   it("shows assistant response after send", async () => {
     vi.mocked(api.chat).mockResolvedValue({
       message: "Bought 10 shares of AAPL",
-      trades: [{ ticker: "AAPL", side: "buy", quantity: 10 }],
+      trades: [{ ticker: "AAPL", side: "buy", quantity: 10, price: 190 }],
     });
 
     render(<ChatPanel />);
@@ -142,8 +142,8 @@ describe("ChatPanel", () => {
     vi.mocked(api.chat).mockResolvedValue({
       message: "Rebalanced.",
       trades: [
-        { ticker: "AAPL", side: "sell", quantity: 5 },
-        { ticker: "NVDA", side: "buy", quantity: 2 },
+        { ticker: "AAPL", side: "sell", quantity: 5, price: 190 },
+        { ticker: "NVDA", side: "buy", quantity: 2, price: 880 },
       ],
       watchlist_changes: [
         { ticker: "PYPL", action: "remove" },
@@ -189,7 +189,7 @@ describe("ChatPanel", () => {
     const onDataRefresh = vi.fn();
     vi.mocked(api.chat).mockResolvedValue({
       message: "Bought 10 shares of AAPL",
-      trades: [{ ticker: "AAPL", side: "buy", quantity: 10 }],
+      trades: [{ ticker: "AAPL", side: "buy", quantity: 10, price: 190 }],
     });
 
     render(<ChatPanel onDataRefresh={onDataRefresh} />);
