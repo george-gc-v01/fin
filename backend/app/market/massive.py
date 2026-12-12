@@ -3,12 +3,13 @@
 import asyncio
 import logging
 import os
+from collections.abc import Iterable
 from typing import Any
 
 import httpx
 
 from app.market.cache import PriceCache, price_cache
-from app.market.interface import MarketDataProvider
+from app.market.interface import MarketDataProvider, normalize_ticker
 
 logger = logging.getLogger(__name__)
 
@@ -70,18 +71,36 @@ class MassiveClient(MarketDataProvider):
 
     def __init__(
         self,
-        tickers: list[str],
+        tickers: Iterable[str],
         *,
         api_key: str | None = None,
         cache: PriceCache | None = None,
         http_client: httpx.AsyncClient | None = None,
     ):
         self._api_key = api_key if api_key is not None else os.environ["MASSIVE_API_KEY"]
-        self._tickers = tickers
+        self._tickers: list[str] = []
+        for ticker in tickers:
+            self.add_ticker(ticker)
         self._poll_interval = float(os.environ.get("MASSIVE_POLL_INTERVAL", DEFAULT_POLL_INTERVAL))
         self._cache = cache if cache is not None else price_cache
         self._task: asyncio.Task | None = None
         self._client: httpx.AsyncClient | None = http_client
+
+    def get_tickers(self) -> list[str]:
+        return list(self._tickers)
+
+    def add_ticker(self, ticker: str) -> None:
+        """Include ``ticker`` in the next poll."""
+        ticker = normalize_ticker(ticker)
+        if ticker and ticker not in self._tickers:
+            self._tickers.append(ticker)
+
+    def remove_ticker(self, ticker: str) -> None:
+        """Stop polling ``ticker`` and drop it from the cache."""
+        ticker = normalize_ticker(ticker)
+        if ticker in self._tickers:
+            self._tickers.remove(ticker)
+        self._cache.remove(ticker)
 
     async def start(self) -> None:
         if self._client is None:
@@ -112,7 +131,10 @@ class MassiveClient(MarketDataProvider):
             await asyncio.sleep(self._poll_interval)
 
     async def _poll(self) -> None:
-        """Fetch latest prices for all tickers from Polygon.io snapshot endpoint."""
+        """Fetch latest prices for all tracked tickers from the snapshot endpoint."""
+        if not self._tickers:
+            # An empty ``tickers`` param would make Polygon return every symbol.
+            return
         url = f"{POLYGON_BASE_URL}{SNAPSHOT_PATH}"
         params = {"tickers": ",".join(self._tickers), "apiKey": self._api_key}
 
@@ -127,5 +149,8 @@ class MassiveClient(MarketDataProvider):
             logger.error("Massive API returned invalid JSON: %s", e)
             return
 
+        # Skip tickers removed while the request was in flight.
+        tracked = set(self._tickers)
         for ticker, price in parse_snapshot(data).items():
-            self._cache.update(ticker, price)
+            if ticker in tracked:
+                self._cache.update(ticker, price)

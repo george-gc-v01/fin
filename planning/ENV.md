@@ -17,7 +17,7 @@ Template: `.env.example`.
 - Polls `GET https://api.polygon.io/v2/snapshot/locale/us/markets/stocks/tickers?tickers=<csv>&apiKey=<key>`
   and uses `tickers[].lastTrade.p` as the price.
 - HTTP errors are logged and skipped. The poll loop keeps running.
-- It polls `DEFAULT_TICKERS`, not the live watchlist (fin-uqd.9).
+- It polls the tracked tickers (watchlist plus held positions), re-synced on every watchlist change and trade. An empty set skips the poll, because an empty `tickers` parameter would return every symbol.
 
 ## Start/stop scripts
 

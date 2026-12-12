@@ -45,6 +45,10 @@ class PriceCache:
         """Return latest price for a single ticker."""
         return self._prices.get(ticker)
 
+    def remove(self, ticker: str) -> None:
+        """Forget a ticker so it is no longer served or streamed."""
+        self._prices.pop(ticker, None)
+
     async def wait_for_update(self, timeout: float = 1.0) -> bool:
         """Wait for any price update. Returns True if update received."""
         try:

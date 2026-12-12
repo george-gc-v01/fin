@@ -9,9 +9,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.chat import router as chat_router
-from app.database import init_db
+from app.database import get_db, init_db
 from app.market.provider import create_provider
 from app.market.stream import router as stream_router
+from app.market.tracking import load_tracked_tickers, set_active_provider
 from app.portfolio import router as portfolio_router
 from app.watchlist import router as watchlist_router
 from app.snapshots import start_snapshot_recorder, stop_snapshot_recorder
@@ -21,11 +22,18 @@ from app.snapshots import start_snapshot_recorder, stop_snapshot_recorder
 async def lifespan(app: FastAPI):
     """Initialize database, start market data provider and snapshot recorder."""
     await init_db()
-    provider = create_provider()
+    db = await get_db()
+    try:
+        tickers = await load_tracked_tickers(db)
+    finally:
+        await db.close()
+    provider = create_provider(tickers)
+    set_active_provider(provider)
     await provider.start()
     start_snapshot_recorder()
     yield
     stop_snapshot_recorder()
+    set_active_provider(None)
     await provider.stop()
 
 

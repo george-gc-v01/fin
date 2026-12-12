@@ -88,18 +88,18 @@ Snapshots are written every 30 s by a background task (`backend/app/snapshots.py
 ]
 ```
 - Ordered by `added_at`. The 10 seeded tickers share one timestamp, so their relative order is not guaranteed.
-- `price`, `previous_price` and `change_percent` are `null` when the ticker has no cached price.
+- `price`, `previous_price` and `change_percent` are `null` when the ticker has no cached price yet (under Massive, until the next poll after it was added).
 - `change_percent` is computed against the previous tick, rounded to 2 decimals (see Known gaps).
 
 ### `POST /api/watchlist`
 Request: `{"ticker": "pypl"}` → 200:
 ```json
-{"ticker": "PYPL", "price": null, "previous_price": null, "change_percent": null}
+{"ticker": "PYPL", "price": 21.74, "previous_price": 21.74, "change_percent": 0.0}
 ```
-Only `price` is filled in on this response (when cached); `previous_price` and `change_percent` are always `null`. 400 for an empty ticker, 409 if already present.
+The market data provider starts tracking the ticker before the response is built. The simulator prices it at once (tickers outside its built-in 10 get a plausible seed price, the same one each time for a given symbol), so `price` is set and `previous_price` equals it. Under Massive the price fields are `null` until the next poll. 400 for an empty or malformed ticker, 409 if already present.
 
 ### `DELETE /api/watchlist/{ticker}`
-200 `{"ok": true}`; 404 if not present.
+200 `{"ok": true}`; 404 if not present. The ticker stops streaming and leaves the price cache, unless a position in it is still held.
 
 ## Chat
 
@@ -142,5 +142,4 @@ Response (200):
 | Gap | Bead |
 |-----|------|
 | Chat uses JSON mode, not Structured Outputs, and has no Cerebras provider routing | fin-uqd.2 |
-| Tickers added to the watchlist never get prices, so they cannot be traded | fin-uqd.9 |
 | `change_percent` is tick-over-tick, not daily | fin-uqd.10 |

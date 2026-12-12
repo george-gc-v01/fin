@@ -40,8 +40,10 @@ def test_interface_is_abstract():
         MarketDataProvider()  # type: ignore[abstract]
 
 
-def test_interface_declares_start_and_stop():
-    assert MarketDataProvider.__abstractmethods__ == frozenset({"start", "stop"})
+def test_interface_declares_lifecycle_and_ticker_hooks():
+    assert MarketDataProvider.__abstractmethods__ == frozenset(
+        {"start", "stop", "add_ticker", "remove_ticker", "get_tickers"}
+    )
 
 
 def test_incomplete_provider_cannot_be_instantiated():
