@@ -13,7 +13,7 @@ def seed_prices():
     price_cache.update("TSLA", 250.0)
     yield
     # Clean up
-    price_cache._prices.clear()
+    price_cache.clear()
 
 
 @pytest.mark.asyncio

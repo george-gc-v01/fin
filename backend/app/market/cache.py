@@ -68,6 +68,11 @@ class PriceCache:
         self._prices.pop(ticker, None)
         self._reference.pop(ticker, None)
 
+    def clear(self) -> None:
+        """Forget every ticker, including daily-change baselines."""
+        self._prices.clear()
+        self._reference.clear()
+
     async def wait_for_update(self, timeout: float = 1.0) -> bool:
         """Wait for any price update. Returns True if update received."""
         try:

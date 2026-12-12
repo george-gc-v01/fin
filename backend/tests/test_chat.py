@@ -19,11 +19,11 @@ LIVE_PRICES = {"AAPL": 150.0, "TSLA": 250.0, "NVDA": 880.0, "PYPL": 70.0}
 
 @pytest.fixture(autouse=True)
 def seed_prices():
-    price_cache._prices.clear()
+    price_cache.clear()
     for ticker, price in LIVE_PRICES.items():
         price_cache.update(ticker, price)
     yield
-    price_cache._prices.clear()
+    price_cache.clear()
 
 
 @pytest_asyncio.fixture

@@ -20,14 +20,14 @@ SSE_FIELDS = {"ticker", "price", "previous_price", "timestamp", "direction", "ch
 
 @pytest.fixture(autouse=True)
 def seeded_prices():
-    price_cache._prices.clear()
+    price_cache.clear()
     price_cache.update("AAPL", 190.0)
     price_cache.update("AAPL", 191.5)  # up
     price_cache.update("MSFT", 420.0)
     price_cache.update("MSFT", 418.25)  # down
     price_cache.update("JPM", 195.0)  # flat (first observation)
     yield
-    price_cache._prices.clear()
+    price_cache.clear()
 
 
 async def _read_stream(path: str, min_events: int, timeout: float = 5.0) -> tuple[dict, str]:
@@ -150,7 +150,7 @@ async def test_stream_pushes_new_prices_on_next_tick():
 
 
 async def test_generator_waits_quietly_while_cache_is_empty():
-    price_cache._prices.clear()
+    price_cache.clear()
     gen = _price_event_generator()
     try:
         with pytest.raises(asyncio.TimeoutError):

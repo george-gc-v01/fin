@@ -8,9 +8,9 @@ from app.market.cache import price_cache
 
 @pytest.fixture(autouse=True)
 def clear_prices():
-    price_cache._prices.clear()
+    price_cache.clear()
     yield
-    price_cache._prices.clear()
+    price_cache.clear()
 
 
 async def _tickers(client) -> list[str]:

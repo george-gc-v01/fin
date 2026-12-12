@@ -183,7 +183,7 @@ def test_create_provider_uses_given_tickers(monkeypatch):
 @pytest_asyncio.fixture
 async def provider(db):
     """A running simulator on the shared cache, registered as the app's provider."""
-    price_cache._prices.clear()
+    price_cache.clear()
     conn = await get_db()
     try:
         tickers = await load_tracked_tickers(conn)
@@ -195,7 +195,7 @@ async def provider(db):
     yield sim
     set_active_provider(None)
     await sim.stop()
-    price_cache._prices.clear()
+    price_cache.clear()
 
 
 async def test_load_tracked_tickers_is_watchlist_plus_positions(db):
